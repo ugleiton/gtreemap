@@ -10,8 +10,8 @@ ENV RCLONE_CONFIG=/config/rclone/rclone.conf \
     PYTHONUNBUFFERED=1
 
 WORKDIR /app
-COPY app.py build_report.py template.html ui.html auth_done.html ./
+COPY gtreemap/ ./gtreemap/
 
 EXPOSE 8080 53683
-ENTRYPOINT ["python3", "/app/app.py"]
+ENTRYPOINT ["python3", "-m", "gtreemap"]
 CMD ["serve"]

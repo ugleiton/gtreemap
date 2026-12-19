@@ -2,3 +2,6 @@ config/
 saida/
 .git
 .env
+docs/
+tests/
+**/__pycache__/

@@ -3,3 +3,6 @@ saida/
 .git
 .env
 *.md
+docs/
+tests/
+**/__pycache__/

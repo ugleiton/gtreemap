@@ -56,8 +56,8 @@ Observações:
 Pré-requisitos: Python 3.9+ e o [rclone](https://rclone.org/install/) no `PATH`.
 
 ```bash
-python3 app.py            # abre a interface em http://localhost:8080
-python3 app.py scan       # escaneia sem interface, usando o login já salvo
+python3 -m gtreemap            # abre a interface em http://localhost:8080
+python3 -m gtreemap scan       # escaneia sem interface, usando o login já salvo
 ```
 
 As pastas `config/` e `saida/` são as mesmas do Docker.
@@ -122,23 +122,34 @@ O `--memory 2Gi` dá folga para drives com centenas de milhares de arquivos, por
 - **O que entra no relatório:** os arquivos do "Meu Drive", sem a lixeira. Documentos, Planilhas e Apresentações do Google aparecem com tamanho 0, porque a API não informa o tamanho deles.
 - **Outros serviços (OneDrive, Dropbox…):** qualquer remoto que você criar no `config/rclone.conf` com `rclone config` aparece na interface com um botão de escanear.
 - **Gerar o HTML de novo** a partir de uma listagem já feita:
-  `python3 build_report.py saida/lista-gdrive.json saida/treemap-gdrive.html --title gdrive: --kind drive`
+  `python3 -m gtreemap report saida/lista-gdrive.json saida/treemap-gdrive.html --title gdrive: --kind drive`
 
 ## Estrutura
 
+O código segue a clean architecture: as regras não dependem do rclone, de arquivos nem do HTTP, e as dependências apontam sempre para dentro (`interfaces` → `application` → `domain`).
+
 ```
 .
-├── app.py            # interface web, login pelo navegador e escaneamento
-├── ui.html           # página da interface
-├── auth_done.html    # página exibida depois do login no Google
-├── build_report.py   # converte a listagem do rclone no treemap HTML
-├── template.html     # visualizador do treemap
+├── gtreemap/
+│   ├── domain/            # regras puras: árvore do treemap, nomes de arquivos, modelos
+│   ├── application/       # casos de uso (conectar, escanear, gerar relatório, status)
+│   │   └── ports.py       # interfaces que a infraestrutura implementa
+│   ├── infrastructure/    # rclone, pasta de saída, HTML do relatório, proxy do login
+│   ├── interfaces/        # entradas: servidor web (http.py) e linha de comando (cli.py)
+│   ├── web/               # páginas: interface, retorno do login e visualizador do treemap
+│   ├── config.py          # configurações lidas das variáveis de ambiente
+│   ├── container.py       # monta as dependências
+│   └── __main__.py        # python3 -m gtreemap
+├── tests/                 # testes unitários
+├── docs/                  # imagens do README
 ├── Dockerfile
 ├── docker-compose.yml
-├── .env.example      # configurações opcionais
-├── config/           # rclone.conf com o login (fora do Git)
-└── saida/            # relatórios treemap-*.html e listagens lista-*.json (fora do Git)
+├── .env.example           # configurações
+├── config/                # rclone.conf com o login (fora do Git)
+└── saida/                 # relatórios treemap-*.html e listagens lista-*.json (fora do Git)
 ```
+
+Testes: `python3 -m unittest discover -s tests -t .`
 
 ## Privacidade
 
