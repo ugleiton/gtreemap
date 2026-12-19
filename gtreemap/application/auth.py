@@ -6,7 +6,8 @@ from typing import Optional
 
 from gtreemap.application.accounts import Accounts
 from gtreemap.application.ports import Authorization, AuthorizationFailed, StorageGateway
-from gtreemap.domain.models import DEFAULT_REMOTE, AuthState, OAuthClient
+from gtreemap.domain.models import (DEFAULT_REMOTE, READ_ONLY_SCOPE, WRITE_SCOPE, AuthState,
+                                    OAuthClient)
 
 URL_WAIT_SECONDS = 15
 
@@ -26,13 +27,30 @@ class AuthService:
         with self._lock:
             return AuthState(**self._state.to_dict())
 
-    def connect(self, client: OAuthClient) -> AuthState:
+    def enable_write(self, remote: str) -> AuthState:
+        """Refaz o login do remoto pedindo permissão de escrita, com o mesmo client."""
+        s = self._gateway.remote_settings(remote)
+        client = OAuthClient(s.get("client_id", ""), s.get("client_secret", ""))
+        if not client.is_complete():
+            with self._lock:
+                self._state = AuthState(
+                    status="error",
+                    error="Este login não tem Client ID salvo. Desconecte e conecte de novo.")
+            return self.state
+        return self.connect(client, WRITE_SCOPE)
+
+    def connect(self, client: OAuthClient, scope: str = READ_ONLY_SCOPE) -> AuthState:
         """Inicia o login e espera (até 15 s) o endereço que o usuário deve abrir."""
         with self._lock:
             if self._current and self._current.is_running():
                 return AuthState(**self._state.to_dict())
             self._state = AuthState(status="starting")
-        authorization = self._gateway.start_authorization(client)
+        try:
+            authorization = self._gateway.start_authorization(client, scope)
+        except Exception as e:  # noqa: BLE001 - ex.: rclone ausente
+            with self._lock:
+                self._state = AuthState(status="error", error=f"Não foi possível iniciar o login: {e}")
+            return self.state
         with self._lock:
             self._current = authorization
         url_ready = threading.Event()
@@ -45,7 +63,7 @@ class AuthService:
         def run() -> None:
             try:
                 token = authorization.wait_token(on_url)
-                self._gateway.create_remote(self._remote_name, client, token)
+                self._gateway.create_remote(self._remote_name, client, token, scope)
                 self._accounts.forget(self._remote_name + ":")
                 with self._lock:
                     self._state = AuthState(status="ok")

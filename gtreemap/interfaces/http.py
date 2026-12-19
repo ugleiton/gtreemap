@@ -5,13 +5,16 @@ import json
 import os
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
+
+from gtreemap.application.trash import TrashTarget
 
 from gtreemap.config import WEB_DIR
 from gtreemap.container import Container
 from gtreemap.domain.models import DEFAULT_REMOTE, OAuthClient
 
-MAX_BODY = 65536
+MAX_BODY = 1024 * 1024  # um lote grande de limpeza tem centenas de itens
+MAX_TRASH_ITEMS = 5000
 LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 TEXT = "text/plain; charset=utf-8"
 HTML = "text/html; charset=utf-8"
@@ -49,7 +52,14 @@ def make_handler(app: Container):
         def do_GET(self):
             if not self.host_ok():
                 return self.send(403, "Host não permitido", TEXT)
-            path = urlparse(self.path).path
+            url = urlparse(self.path)
+            path = url.path
+            if path == "/api/cleanup":
+                remote = (parse_qs(url.query).get("remote") or [DEFAULT_REMOTE + ":"])[0]
+                data = app.cleanup.get(remote)
+                if data is None:
+                    return self.send_json(404, {"error": "Escaneie este remoto antes."})
+                return self.send_json(200, data)
             if path == "/":
                 with open(os.path.join(WEB_DIR, "ui.html"), encoding="utf-8") as f:
                     return self.send(200, f.read(), HTML)
@@ -82,6 +92,8 @@ def make_handler(app: Container):
                 "/api/cancel": self.cancel,
                 "/api/scan": self.scan,
                 "/api/disconnect": self.disconnect,
+                "/api/enable-write": self.enable_write,
+                "/api/trash": self.trash,
             }.get(urlparse(self.path).path)
             if not route:
                 return self.send_json(404, {"error": "não encontrado"})
@@ -106,6 +118,28 @@ def make_handler(app: Container):
                 return self.send_json(400, {"error": "remoto desconhecido"})
             if not app.scans.start(remote):
                 return self.send_json(409, {"error": "já existe um escaneamento em andamento"})
+            return self.send_json(200, {})
+
+        def enable_write(self, body):
+            remote = body.get("remote") or DEFAULT_REMOTE + ":"
+            if not app.accounts.exists(remote):
+                return self.send_json(400, {"error": "remoto desconhecido"})
+            return self.send_json(200, app.auth.enable_write(remote).to_dict())
+
+        def trash(self, body):
+            raw = body.get("items")
+            if not isinstance(raw, list) or len(raw) > MAX_TRASH_ITEMS:
+                return self.send_json(400, {"error": "lista de itens inválida"})
+            try:
+                targets = [TrashTarget(str(i["path"]), str(i["id"]), int(i.get("size") or 0))
+                           for i in raw]
+            except (KeyError, TypeError, ValueError, AttributeError):
+                return self.send_json(400, {"error": "lista de itens inválida"})
+            error = app.trash.validate(targets)
+            if error:
+                return self.send_json(400, {"error": error})
+            if not app.trash.start(targets):
+                return self.send_json(409, {"error": "já existe uma limpeza em andamento"})
             return self.send_json(200, {})
 
         def disconnect(self, body):

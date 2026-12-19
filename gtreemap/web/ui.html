@@ -36,6 +36,17 @@ pre{font:12px/1.45 ui-monospace,Consolas,monospace;background:var(--bg);border:1
 .rep:first-child{border-top:0}
 .bar{height:6px;background:var(--line);border-radius:3px;margin-top:4px;width:220px;max-width:100%}
 .bar i{display:block;height:100%;background:var(--acc);border-radius:3px}
+.tag{font-size:12px;font-weight:600;border:1px solid var(--line);border-radius:999px;padding:1px 8px;color:var(--mute);white-space:nowrap}
+.cat{border-top:1px solid var(--line);padding:12px 0 4px}
+.cath{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:15px;margin:0;cursor:pointer}
+.cat .desc{font-size:13px;margin:2px 0 4px 26px}
+.cat details{margin:4px 0 0 26px}
+.it{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:4px 12px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:13px}
+.it label{display:flex;gap:8px;align-items:center;margin:0;font-weight:400;cursor:pointer}
+.it .pth{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0;accent-color:var(--acc);flex:none}
+.sticky{position:sticky;bottom:0;background:var(--card);border-top:1px solid var(--line);padding:10px 0 0;margin-top:8px;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+.note{border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:10px 12px;margin:8px 0}
 </style>
 </head>
 <body>
@@ -46,6 +57,7 @@ pre{font:12px/1.45 ui-monospace,Consolas,monospace;background:var(--bg);border:1
   <section id="account"><h2>1. Conta Google</h2><div id="acc" class="muted">Carregando…</div></section>
   <section id="scanbox"><h2>2. Escaneamento</h2><div id="scan" class="muted">Conecte uma conta para escanear.</div></section>
   <section><h2>3. Relatórios</h2><div id="reports" class="muted">Nenhum relatório ainda.</div></section>
+  <section id="cleanbox"><h2>4. Limpeza</h2><div id="clean" class="muted">Escaneie uma conta para procurar pastas de desenvolvimento.</div></section>
 </main>
 
 <template id="connect-tpl">
@@ -95,7 +107,7 @@ function renderAccount(){
     el.innerHTML=drives.map(r=>{
       const i=r.info||{},email=i.Email||i.email||i.EmailAddress||'',ab=i.about||{};
       const quota=ab.total?`<div class="muted">${fmt(ab.used)} usados de ${fmt(ab.total)}</div><div class="bar"><i style="width:${Math.min(100,ab.used/ab.total*100).toFixed(1)}%"></i></div>`:(ab.used?`<div class="muted">${fmt(ab.used)} usados</div>`:'');
-      return `<div class="remote"><div><span class="ok">● Conectado</span> <b>${esc(email||r.name)}</b> <span class="muted">(${esc(r.name)} · ${esc(r.type)})</span>${quota}</div>
+      return `<div class="remote"><div><span class="ok">● Conectado</span> <b>${esc(email||r.name)}</b> <span class="muted">(${esc(r.name)} · ${esc(r.type)})</span> ${r.type==='drive'?`<span class="tag">${r.write?'leitura e escrita':'somente leitura'}</span>`:''}${quota}</div>
         <div class="btns" style="margin:0"><button data-dis="${esc(r.name)}">Desconectar</button></div></div>`;
     }).join('')+(a.status==='error'?`<p class="bad">${esc(a.error)}</p>`:'');
     for(const b of el.querySelectorAll('[data-dis]'))b.onclick=()=>{
@@ -116,13 +128,111 @@ function renderAccount(){
 async function connect(){
   const cid=($('cid')||{}).value?.trim()||'',sec=($('csec')||{}).value?.trim()||'';
   if(!S.env_client&&(!cid||!sec)){$('acc-err').textContent='Informe o Client ID e o client secret.';return}
-  const w=window.open('about:blank','_blank'); // abre já no clique, para o navegador não bloquear
   $('connect').disabled=true;$('acc-err').textContent='';
+  startAuth('/api/connect',{client_id:cid,client_secret:sec});
+}
+
+async function startAuth(path,body){
+  const w=window.open('about:blank','_blank'); // abre já no clique, para o navegador não bloquear
   try{
-    const a=await api('/api/connect',{client_id:cid,client_secret:sec});
+    const a=await api(path,body);
     if(a.url&&w)w.location=a.url;else if(w)w.close();
     if(a.status==='error')throw new Error(a.error);
-  }catch(e){if(w)w.close();connectShown=false;S.auth={status:'error',error:e.message};renderAccount()}
+  }catch(e){if(w)w.close();connectShown=false;S.auth={status:'error',error:e.message};renderAccount();alert(e.message)}
+  refresh();
+}
+
+// ------------------------------------------------------------ limpeza
+let C=null,Cremote='',Cstate='idle',Cerr='',Csel=new Set(),wasTrashing=false,lastScan=null;
+const byId=()=>{const m=new Map();for(const i of (C?C.items:[]))m.set(i.id,i);return m};
+const driveLink=id=>/^[\w-]+$/.test(id)?`https://drive.google.com/drive/folders/${id}`:'';
+
+async function loadClean(remote){
+  Cstate='loading';Cerr='';
+  try{
+    const r=await fetch('/api/cleanup?remote='+encodeURIComponent(remote));
+    const j=await r.json();
+    if(!r.ok)throw new Error(j.error||('erro '+r.status));
+    C=j;Cstate='ready';
+    const ids=new Set(C.items.map(i=>i.id));for(const id of [...Csel])if(!ids.has(id))Csel.delete(id);
+  }catch(e){C=null;Cstate='error';Cerr=e.message}
+  $('clean').innerHTML='';renderClean();
+}
+
+function renderClean(){
+  const el=$('clean'),drives=S.remotes.filter(r=>r.type==='drive');
+  if(!drives.length){el.innerHTML='<span class="muted">Conecte uma conta e escaneie para procurar pastas de desenvolvimento.</span>';C=null;Cstate='idle';return}
+  const r=drives.find(d=>d.name===Cremote)||drives[0];
+  if(r.name!==Cremote){Cremote=r.name;C=null;Cstate='idle';Csel.clear();el.innerHTML=''}
+  if(lastScan!==null&&S.scan.finished!==lastScan&&!S.scan.running){C=null;Cstate='idle';el.innerHTML=''}
+  lastScan=S.scan.finished;
+  const tr=S.trash;
+  if(wasTrashing&&!tr.running){wasTrashing=false;loadClean(Cremote);return}
+  wasTrashing=tr.running;
+  if(Cstate==='idle'){el.innerHTML='<span class="muted">Procurando pastas de desenvolvimento no último escaneamento…</span>';loadClean(Cremote);return}
+  if(Cstate==='loading'){if(!el.innerHTML)el.innerHTML='<span class="muted">Procurando…</span>';return}
+  if(Cstate==='error'){el.innerHTML=`<p class="muted">${esc(Cerr)}</p><div class="btns"><button id="c-retry">Procurar de novo</button></div>`;$('c-retry').onclick=()=>loadClean(Cremote);return}
+  if(!$('c-list'))buildClean(r);
+  updateClean(r);
+}
+
+function buildClean(r){
+  const el=$('clean');
+  const cats=C.categories.filter(c=>c.count);
+  if(!cats.length){el.innerHTML='<p class="muted">Nenhuma pasta de desenvolvimento (node_modules, venv, caches do Python, .git) no último escaneamento.</p><div id="c-list"></div><div id="c-perm"></div><div id="c-prog"></div><div id="c-sum"></div>';return}
+  el.innerHTML=`<p>Pastas que podem ser recriadas e só ocupam espaço no Drive, achadas no último escaneamento de <b>${esc(C.remote)}</b>. Marque o que quer apagar: tudo vai para a <b>lixeira do Google Drive</b>, de onde dá para recuperar por 30 dias.</p>
+    <div id="c-perm"></div>
+    <label class="cath" style="margin:10px 0 2px"><input type="checkbox" id="c-all"> <b>Selecionar tudo</b></label>
+    <div id="c-list">${cats.map(c=>{
+      const its=C.items.filter(i=>i.category===c.key);
+      return `<div class="cat"><label class="cath"><input type="checkbox" data-cat="${esc(c.key)}"> <b>${esc(c.label)}</b> <span class="muted">${c.count.toLocaleString('pt-BR')} pastas · ${fmt(c.size)}</span></label>
+        <p class="muted desc">${esc(c.description)}</p>
+        <details><summary class="muted">Ver as pastas</summary>${its.map(i=>{const u=driveLink(i.id);return `<div class="it"><label title="${esc(i.full)}"><input type="checkbox" data-id="${esc(i.id)}"><span class="pth">${esc(i.path)}</span></label><span class="muted">${fmt(i.size)} · ${i.files.toLocaleString('pt-BR')} arq.</span>${u?`<a href="${u}" target="_blank" rel="noopener">abrir</a>`:'<span></span>'}</div>`}).join('')}</details></div>`}).join('')}</div>
+    <div id="c-prog"></div>
+    <div class="sticky" id="c-sum"></div>`;
+  el.querySelector('#c-all').onchange=e=>{Csel.clear();if(e.target.checked)for(const i of C.items)Csel.add(i.id);syncChecks()};
+  for(const b of el.querySelectorAll('[data-cat]'))b.onchange=e=>{for(const i of C.items)if(i.category===b.dataset.cat){e.target.checked?Csel.add(i.id):Csel.delete(i.id)}syncChecks()};
+  for(const b of el.querySelectorAll('[data-id]'))b.onchange=e=>{e.target.checked?Csel.add(b.dataset.id):Csel.delete(b.dataset.id);syncChecks()};
+  syncChecks();
+}
+
+function syncChecks(){
+  const el=$('clean');if(!C)return;
+  for(const b of el.querySelectorAll('[data-id]'))b.checked=Csel.has(b.dataset.id);
+  const setTri=(b,items)=>{const n=items.filter(i=>Csel.has(i.id)).length;b.checked=n>0&&n===items.length;b.indeterminate=n>0&&n<items.length};
+  for(const b of el.querySelectorAll('[data-cat]'))setTri(b,C.items.filter(i=>i.category===b.dataset.cat));
+  const all=$('c-all');if(all)setTri(all,C.items);
+  updateClean(S.remotes.find(r=>r.name===Cremote)||{});
+}
+
+function updateClean(r){
+  const tr=S.trash,M=byId();
+  const perm=$('c-perm');
+  if(perm){
+    const html=r.write?'':`<div class="note"><b>Falta a permissão de escrita.</b> Hoje o gtreemap só lê o seu Drive. Para mover pastas para a lixeira, faça o login de novo autorizando escrita (o Client ID salvo é reaproveitado).<div class="btns"><button class="pri" id="c-write">Permitir limpeza</button></div></div>`;
+    if(perm.dataset.h!==html){perm.innerHTML=html;perm.dataset.h=html;const b=$('c-write');if(b)b.onclick=()=>startAuth('/api/enable-write',{remote:r.name})}
+  }
+  const prog=$('c-prog');
+  if(prog){
+    let h='';
+    if(tr.running)h=`<p><b>Movendo para a lixeira… ${tr.done} de ${tr.total}</b> <span class="muted">· ${fmt(tr.freed)} liberados. Pode fechar o navegador.</span></p>`;
+    else if(tr.finished)h=`<p class="${tr.error?'bad':'ok'}">Limpeza concluída em ${esc(tr.finished)}: ${tr.done-tr.failed} itens na lixeira, ${fmt(tr.freed)} liberados${tr.error?'. '+esc(tr.error):''}.</p>`;
+    if(S.trash_log.length&&(tr.running||tr.finished))h+=`<pre>${esc(S.trash_log.join('\n'))}</pre>`;
+    if(prog.dataset.h!==h){prog.innerHTML=h;prog.dataset.h=h;const p=prog.querySelector('pre');if(p)p.scrollTop=p.scrollHeight}
+  }
+  const sum=$('c-sum');
+  if(sum&&C&&C.items.length){
+    const sel=[...Csel].map(id=>M.get(id)).filter(Boolean),size=sel.reduce((a,i)=>a+i.size,0);
+    sum.innerHTML=`<span>${sel.length?`<b>${sel.length.toLocaleString('pt-BR')} pastas</b> selecionadas · <b>${fmt(size)}</b>`:'<span class="muted">Nenhuma pasta selecionada.</span>'}</span>
+      <button class="pri" id="c-go" ${!sel.length||!r.write||tr.running?'disabled':''}>Mover para a lixeira</button>`;
+    $('c-go').onclick=()=>trashSelected(sel,size);
+  }
+}
+
+async function trashSelected(sel,size){
+  if(!confirm(`Mover ${sel.length} pastas (${fmt(size)}) para a lixeira do Google Drive?\n\nO espaço só é liberado de vez quando a lixeira for esvaziada (ou depois de 30 dias). Até lá, dá para restaurar pelo Drive.`))return;
+  try{await api('/api/trash',{items:sel.map(i=>({path:i.full,id:i.id,size:i.size}))});Csel.clear();wasTrashing=true}
+  catch(e){alert(e.message)}
   refresh();
 }
 
@@ -151,9 +261,9 @@ async function refresh(){
   clearTimeout(timer);
   try{
     S=await (await fetch('/api/status')).json();
-    renderAccount();renderScan();renderReports();
+    renderAccount();renderScan();renderReports();renderClean();
   }catch(e){$('acc').innerHTML='<span class="bad">Sem conexão com o gtreemap. Ele ainda está rodando?</span>'}
-  const busy=S&&(S.scan.running||S.auth.status==='waiting'||S.auth.status==='starting');
+  const busy=S&&(S.scan.running||S.trash.running||S.auth.status==='waiting'||S.auth.status==='starting');
   timer=setTimeout(refresh,busy?2000:10000);
 }
 refresh();

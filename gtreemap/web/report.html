@@ -29,6 +29,8 @@ aside h2{font-size:15px;margin:0 0 8px}
 .sw{width:12px;height:12px;border-radius:3px}
 .pb{grid-column:2/4;height:4px;background:var(--line);border-radius:2px;margin-top:-2px}.pb i{display:block;height:100%;background:var(--acc);border-radius:2px}
 #sel{font-size:14px}#sel .p{word-break:break-all;font-weight:600}#sel a{color:var(--acc)}
+#sel .act{margin-top:10px}#sel .del{background:light-dark(#b3261e,#c5372c);border-color:transparent;color:#fff;font-weight:600}
+#sel .mute{color:var(--mute);font-size:13px}#msg{font-size:14px;margin-top:8px}#msg.bad{color:light-dark(#b3261e,#ff8a80)}#msg.ok{color:light-dark(#137a55,#3ccf92)}
 </style>
 </head>
 <body>
@@ -43,7 +45,7 @@ aside h2{font-size:15px;margin:0 0 8px}
     <div id="hint">Passe o mouse para ver o arquivo. Clique para selecionar. Dois cliques entram na pasta.</div>
   </div>
   <aside>
-    <section id="selbox" hidden><h2>Selecionado</h2><div id="sel"></div></section>
+    <section id="selbox" hidden><h2>Selecionado</h2><div id="sel"></div><div id="msg"></div></section>
     <section><h2>Maiores itens nesta pasta</h2><div id="kids"></div></section>
     <section><h2>Tipos de arquivo</h2><div id="exts"></div></section>
   </aside>
@@ -145,10 +147,51 @@ function linkOf(n){
   if(KIND==='drive'&&n.id&&/^[\w-]+$/.test(n.id))return n.f?`https://drive.google.com/drive/folders/${n.id}`:`https://drive.google.com/file/d/${n.id}/view`;
   return '';
 }
-function select(n){
-  selected=n;$('selbox').hidden=false;
+// Apagar só funciona com o relatório aberto pelo gtreemap (não pelo arquivo solto).
+const SERVED=location.protocol.startsWith('http')&&KIND==='drive';
+const BASE=(D.title.split(':')[0]||'')+':';
+let WRITE=null,busy=false;
+if(SERVED)fetch('/api/status').then(r=>r.json()).then(s=>{const r=(s.remotes||[]).find(r=>r.name===BASE);WRITE=!!(r&&r.write);if(selected)select(selected,true)}).catch(()=>{});
+function fullPath(n){const rel=pathOf(n).slice(1).map(p=>p.n).join('/');return D.title.endsWith(':')?D.title+rel:D.title.replace(/\/$/,'')+'/'+rel}
+function countFiles(n){if(!n.f)return 1;let c=0;for(const k of n.k)c+=countFiles(k);return c}
+function actions(n){
+  if(!SERVED||WRITE===null||n===root||!n.id)return '';
+  if(!WRITE)return `<div class="act mute">Para apagar daqui, clique em <b>Permitir limpeza</b> na <a href="/" target="_blank" rel="noopener">tela do gtreemap</a> e recarregue esta página.</div>`;
+  return `<div class="act"><button class="del" id="del" ${busy?'disabled':''}>Mover para a lixeira</button></div>`;
+}
+function select(n,keepMsg){
+  selected=n;$('selbox').hidden=false;if(!keepMsg)setMsg('');
   const url=linkOf(n);
-  $('sel').innerHTML=`<div class="p">${esc(pathOf(n).slice(1).map(p=>p.n).join(' / '))}</div><div>${fmt(n.s)}${n.t?' · modificado em '+esc(n.t.split('-').reverse().join('/')):''}${n.g?' · arquivo Google (sem tamanho na API)':''}</div>${url?`<div style="margin-top:6px"><a href="${url}" target="_blank" rel="noopener">Abrir no Google Drive</a></div>`:''}`;
+  $('sel').innerHTML=`<div class="p">${esc(pathOf(n).slice(1).map(p=>p.n).join(' / '))}</div><div>${fmt(n.s)}${n.f?' · '+countFiles(n).toLocaleString('pt-BR')+' arquivos':''}${n.t?' · modificado em '+esc(n.t.split('-').reverse().join('/')):''}${n.g?' · arquivo Google (sem tamanho na API)':''}</div>${url?`<div style="margin-top:6px"><a href="${url}" target="_blank" rel="noopener">Abrir no Google Drive</a></div>`:''}${actions(n)}`;
+  const b=$('del');if(b)b.onclick=()=>trash(n);
+  draw();
+}
+function setMsg(t,cls){const m=$('msg');m.textContent=t;m.className=cls||''}
+async function trash(n){
+  const what=n.f?`a pasta "${n.n}" (${fmt(n.s)}, ${countFiles(n).toLocaleString('pt-BR')} arquivos)`:`o arquivo "${n.n}" (${fmt(n.s)})`;
+  if(!confirm(`Mover ${what} para a lixeira do Google Drive?\n\nDá para restaurar pela lixeira do Drive por 30 dias.`))return;
+  const path=fullPath(n);
+  busy=true;select(n);setMsg('Movendo para a lixeira…');
+  try{
+    const r=await fetch('/api/trash',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:[{path,id:n.id,size:n.s}]})});
+    const j=await r.json().catch(()=>({}));
+    if(!r.ok)throw new Error(j.error||('erro '+r.status));
+    let s;
+    do{await new Promise(res=>setTimeout(res,1200));s=await (await fetch('/api/status')).json()}while(s.trash.running);
+    if(s.trash.failed){const l=(s.trash_log||[]).find(l=>l.startsWith('ERRO:'))||s.trash.error;throw new Error(l.replace(/^ERRO:\s*/,''))}
+    removeNode(n);setMsg(`"${n.n}" foi para a lixeira do Drive.`,'ok');
+  }catch(e){busy=false;if(selected)select(selected,true);setMsg('Não foi possível: '+e.message,'bad');return}
+  busy=false;
+}
+function removeNode(n){
+  const files=countFiles(n);
+  for(let p=n.par;p;p=p.par)p.s-=n.s;
+  n.par.k=n.par.k.filter(k=>k!==n);
+  if(!n.f){const k=n.g?'google':(n.e||'(sem ext.)');if(ext[k]){ext[k].s-=n.s;ext[k].c--}}
+  nf-=files;
+  if(cur===n||isAnc(n,cur))cur=n.par;
+  selected=null;$('sel').innerHTML='';
+  $('sum').innerHTML=`<b>${fmt(root.s)}</b> em ${nf.toLocaleString('pt-BR')} arquivos${D.scanned?' · escaneado em '+esc(D.scanned):''} · <span style="color:var(--acc)">alterado nesta sessão: escaneie de novo para atualizar o relatório</span>`;
   draw();
 }
 function hit(ev){const b=$('cv').getBoundingClientRect(),x=ev.clientX-b.left,y=ev.clientY-b.top;for(let i=rects.length-1;i>=0;i--){const r=rects[i];if(x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)return r.n}return null}

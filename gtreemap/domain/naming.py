@@ -19,6 +19,18 @@ def safe_name(remote: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", remote).rstrip("_") or "remoto"
 
 
+def join_remote(remote: str, rel: str) -> str:
+    """Caminho completo: (`gdrive:`, `a/b`) -> `gdrive:a/b`; (`gdrive:x`, `a`) -> `gdrive:x/a`."""
+    rel = rel.strip("/")
+    if not rel:
+        return remote
+    return remote + rel if remote.endswith(":") else remote.rstrip("/") + "/" + rel
+
+
+def cleanup_file(remote: str) -> str:
+    return f"limpeza-{safe_name(remote)}.json"
+
+
 def listing_file(remote: str) -> str:
     return f"lista-{safe_name(remote)}.json"
 

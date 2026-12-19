@@ -5,12 +5,13 @@ import base64
 import json
 import re
 import subprocess
-from typing import Callable
+from typing import Callable, Optional
 
-from gtreemap.application.ports import AuthorizationFailed, Emit, ListingFailed
+from gtreemap.application.ports import AuthorizationFailed, Emit, ListingFailed, TrashFailed
 from gtreemap.domain.models import OAuthClient, Remote
 
-SCOPE = "drive.readonly"
+REMOTE_SETTINGS = ("type", "scope", "client_id", "client_secret")
+NOT_FOUND_CODES = (3, 4)  # códigos de saída do rclone: pasta / arquivo não encontrado
 AUTH_URL_RE = re.compile(r"(http://127\.0\.0\.1:\d+/auth\?state=[\w-]+)")
 TOKEN_BLOCK_RE = re.compile(r"--->\s*(\S.*?)\s*<---", re.S)
 
@@ -36,8 +37,14 @@ def parse_authorize_token(text: str) -> str:
     return token if isinstance(token, str) else ""
 
 
+ERROR_MARKERS = ("ERROR", "CRITICAL", "Fatal", "error")
+LOG_PREFIX_RE = re.compile(r"^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d ")
+
+
 def error_lines(text: str) -> str:
-    return "\n".join(l for l in text.splitlines() if "ERROR" in l or "Fatal" in l or "error" in l)
+    """Linhas de erro do log do rclone, sem a data no começo."""
+    return "\n".join(LOG_PREFIX_RE.sub("", l) for l in text.splitlines()
+                     if any(m in l for m in ERROR_MARKERS))
 
 
 class RcloneAuthorization:
@@ -122,8 +129,37 @@ class RcloneGateway:
         if rc != 0:
             raise ListingFailed(f"rclone terminou com erro ({rc}) ao listar {remote}")
 
-    def start_authorization(self, client: OAuthClient) -> RcloneAuthorization:
-        blob = {"scope": SCOPE, "client_id": client.client_id,
+    def remote_settings(self, remote: str) -> dict:
+        try:
+            r = self._run("config", "dump", timeout=20)
+            data = json.loads(r.stdout or "{}") if r.returncode == 0 else {}
+        except (OSError, subprocess.TimeoutExpired, ValueError):
+            data = {}
+        section = data.get(remote.rstrip(":")) or {}
+        return {k: section.get(k, "") for k in REMOTE_SETTINGS}  # o token fica de fora
+
+    def stat(self, remote_path: str) -> Optional[dict]:
+        r = self._run("lsjson", "--stat", "--no-mimetype", remote_path, timeout=120)
+        if r.returncode in NOT_FOUND_CODES:
+            return None
+        if r.returncode != 0:
+            raise TrashFailed(error_lines(r.stderr)[-500:] or f"rclone terminou com erro ({r.returncode})")
+        try:
+            data = json.loads(r.stdout or "null")
+        except ValueError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def trash(self, remote_path: str, is_dir: bool) -> None:
+        # No Drive, "purge" de uma pasta com a lixeira ligada é uma única chamada à API,
+        # que move a pasta inteira para a lixeira.
+        cmd = "purge" if is_dir else "deletefile"
+        r = self._run(cmd, remote_path, "--drive-use-trash=true", timeout=600)
+        if r.returncode != 0:
+            raise TrashFailed(error_lines(r.stderr)[-500:] or f"rclone terminou com erro ({r.returncode})")
+
+    def start_authorization(self, client: OAuthClient, scope: str) -> RcloneAuthorization:
+        blob = {"scope": scope, "client_id": client.client_id,
                 "client_secret": client.client_secret}
         enc = base64.urlsafe_b64encode(json.dumps(blob).encode()).decode().rstrip("=")
         proc = subprocess.Popen(
@@ -133,8 +169,9 @@ class RcloneGateway:
         )
         return RcloneAuthorization(proc)
 
-    def create_remote(self, name: str, client: OAuthClient, token: str) -> None:
-        r = self._run("config", "create", name, "drive", "scope=" + SCOPE, "token=" + token,
+    def create_remote(self, name: str, client: OAuthClient, token: str, scope: str) -> None:
+        # Se o remoto já existe, o "config create" o sobrescreve (usado para trocar o escopo).
+        r = self._run("config", "create", name, "drive", "scope=" + scope, "token=" + token,
                       "client_id=" + client.client_id,
                       "client_secret=" + client.client_secret, "--non-interactive")
         if not any(rem.name == name + ":" for rem in self.list_remotes()):

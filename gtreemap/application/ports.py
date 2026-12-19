@@ -16,6 +16,10 @@ class ListingFailed(Exception):
     """A listagem do remoto falhou."""
 
 
+class TrashFailed(Exception):
+    """O Drive recusou mover o item para a lixeira."""
+
+
 class Authorization(Protocol):
     """Um login no Google em andamento."""
 
@@ -45,12 +49,24 @@ class StorageGateway(Protocol):
         Levanta `ListingFailed` em caso de erro.
         """
 
-    def start_authorization(self, client: OAuthClient) -> Authorization: ...
+    def remote_settings(self, remote: str) -> dict:
+        """`type`, `scope`, `client_id` e `client_secret` do remoto (nunca o token)."""
 
-    def create_remote(self, name: str, client: OAuthClient, token: str) -> None:
+    def start_authorization(self, client: OAuthClient, scope: str) -> Authorization: ...
+
+    def create_remote(self, name: str, client: OAuthClient, token: str, scope: str) -> None:
         """Salva o remoto no rclone.conf. Levanta `AuthorizationFailed` se falhar."""
 
     def delete_remote(self, name: str) -> None: ...
+
+    def stat(self, remote_path: str) -> Optional[dict]:
+        """Metadados atuais do item (`ID`, `IsDir`...), ou None se não existir.
+
+        Levanta `TrashFailed` se não der para consultar (rede, permissão...).
+        """
+
+    def trash(self, remote_path: str, is_dir: bool) -> None:
+        """Move o item para a lixeira. Levanta `TrashFailed` se não der."""
 
 
 class ReportStore(Protocol):
@@ -59,6 +75,17 @@ class ReportStore(Protocol):
     def path(self, name: str) -> str: ...
 
     def read_listing(self, path: str) -> list: ...
+
+    def read_json(self, path: str): ...
+
+    def write_json(self, path: str, data) -> None: ...
+
+    def exists(self, path: str) -> bool: ...
+
+    def mtime(self, path: str) -> float: ...
+
+    def names(self, prefix: str) -> list[str]:
+        """Arquivos da pasta de saída que começam com `prefix`."""
 
     def replace(self, tmp_path: str, path: str) -> None: ...
 

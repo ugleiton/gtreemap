@@ -7,6 +7,7 @@ import threading
 from typing import Callable
 
 from gtreemap.application.accounts import Accounts
+from gtreemap.application.cleanup import CleanupCandidates
 from gtreemap.application.ports import Emit, ListingFailed, ReportStore, StorageGateway
 from gtreemap.application.reports import GenerateReport
 from gtreemap.domain import naming
@@ -27,12 +28,13 @@ class ScanRemote:
     """Caso de uso: escaneia um remoto e devolve o caminho do HTML gerado."""
 
     def __init__(self, gateway: StorageGateway, accounts: Accounts,
-                 store: ReportStore, generate: GenerateReport,
+                 store: ReportStore, generate: GenerateReport, cleanup: CleanupCandidates,
                  clock: Callable[[], str] = now_stamp):
         self._gateway = gateway
         self._accounts = accounts
         self._store = store
         self._generate = generate
+        self._cleanup = cleanup
         self._clock = clock
 
     def execute(self, remote: str, emit: Emit = print) -> str:
@@ -51,8 +53,12 @@ class ScanRemote:
         self._store.replace(tmp, listing)
 
         emit(log_line("Gerando o treemap..."))
-        tree = self._generate.execute(listing, html, remote, kind, self._clock())
+        items = self._store.read_listing(listing)
+        tree = self._generate.from_items(items, html, remote, kind, self._clock())
         emit(f"{tree.files} arquivos, {tree.total_bytes / 1024**3:.2f} GB -> {html}")
+        found = self._cleanup.refresh(remote, items)
+        if found:
+            emit(log_line(f"{found} pastas de desenvolvimento encontradas (veja Limpeza)."))
         emit(log_line(f"Pronto: {html}"))
         return html
 

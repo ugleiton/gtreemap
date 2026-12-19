@@ -18,8 +18,27 @@ class ReportFiles:
         return os.path.join(self._dir, name)
 
     def read_listing(self, path: str) -> list:
+        return self.read_json(path)
+
+    def read_json(self, path: str):
         with open(path, encoding="utf-8") as f:
             return json.load(f)
+
+    def write_json(self, path: str, data) -> None:
+        tmp = path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
+        os.replace(tmp, path)
+
+    def exists(self, path: str) -> bool:
+        return os.path.isfile(path)
+
+    def mtime(self, path: str) -> float:
+        return os.path.getmtime(path)
+
+    def names(self, prefix: str) -> list[str]:
+        return sorted(n for n in os.listdir(self._dir)
+                      if n.startswith(prefix) and not n.endswith(".tmp"))
 
     def replace(self, tmp_path: str, path: str) -> None:
         os.replace(tmp_path, path)

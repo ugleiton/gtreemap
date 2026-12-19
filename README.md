@@ -1,10 +1,10 @@
 # gtreemap
 
-Descubra o que ocupa espaço no seu **Google Drive**, num treemap no estilo do WinDirStat.
+Descubra o que ocupa espaço no seu **Google Drive**, num treemap no estilo do WinDirStat, e libere espaço limpando o que é grande e desnecessário: arquivos pesados esquecidos, diretórios de cache e bibliotecas de projetos, como `node_modules` do npm e pacotes Python (`venv`, `site-packages`, `.python_packages`, `__pycache__`). Tudo vai para a lixeira do Drive, de onde dá para restaurar.
 
 Você conecta a conta pelo navegador e clica em escanear. O gtreemap lê **apenas os metadados** (nome, pasta, tamanho e data); nenhum arquivo é baixado. No fim, ele gera um **relatório HTML autocontido**, que abre em qualquer navegador, inclusive sem internet.
 
-- O acesso pedido ao Google é **somente leitura** (`drive.readonly`).
+- O acesso pedido ao Google é **somente leitura** (`drive.readonly`). A permissão de escrita só é pedida se você ativar a [limpeza](#limpeza).
 - O login fica salvo só no seu computador, em `config/rclone.conf`.
 - A listagem usa o [rclone](https://rclone.org), que cuida da paginação, dos limites de requisição, das novas tentativas e da renovação do token.
 
@@ -116,6 +116,17 @@ gcloud storage cp gs://$BUCKET/treemap-gdrive.html .
 
 O `--memory 2Gi` dá folga para drives com centenas de milhares de arquivos, porque a listagem rápida (`--fast-list`) fica inteira na memória.
 
+## Limpeza
+
+O gtreemap também ajuda a liberar espaço. Tudo vai para a **lixeira do Google Drive**, de onde dá para restaurar por 30 dias; nada é apagado de vez.
+
+- **Pastas de desenvolvimento:** na seção *4. Limpeza* da interface aparecem as pastas que podem ser recriadas, achadas no último escaneamento: `node_modules` (npm, yarn, pnpm), ambientes Python (`venv`, `.venv`, qualquer pasta com `pyvenv.cfg`, `site-packages`, `.python_packages`), caches Python (`__pycache__`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache`, `.tox`) e repositórios `.git`. Marque tudo, um tipo inteiro ou só algumas pastas e clique em **Mover para a lixeira**.
+- **Pelo mapa:** abra o relatório pela interface (em *3. Relatórios*), clique num arquivo ou pasta e use **Mover para a lixeira**. O botão só aparece com o relatório aberto pelo gtreemap, não no arquivo HTML solto.
+
+Para isso, o gtreemap precisa de permissão de escrita no Drive. Clique em **Permitir limpeza**: o login é refeito com o mesmo Client ID, agora pedindo escrita. Antes de mover cada item, o gtreemap confere no Drive se ele ainda é o mesmo do escaneamento (pelo ID); se algo mudou de lugar, ele não mexe e pede um novo escaneamento.
+
+> O espaço só volta para a sua cota quando a lixeira do Drive é esvaziada (ou depois de 30 dias).
+
 ## Dicas
 
 - **Rate limit:** ajuste `TPS` no `.env` (padrão 8). Se aparecerem muitos erros 403 nos logs, diminua.
@@ -131,8 +142,8 @@ O código segue a clean architecture: as regras não dependem do rclone, de arqu
 ```
 .
 ├── gtreemap/
-│   ├── domain/            # regras puras: árvore do treemap, nomes de arquivos, modelos
-│   ├── application/       # casos de uso (conectar, escanear, gerar relatório, status)
+│   ├── domain/            # regras puras: árvore do treemap, pastas de desenvolvimento, nomes, modelos
+│   ├── application/       # casos de uso (conectar, escanear, gerar relatório, limpeza, lixeira, status)
 │   │   └── ports.py       # interfaces que a infraestrutura implementa
 │   ├── infrastructure/    # rclone, pasta de saída, HTML do relatório, proxy do login
 │   ├── interfaces/        # entradas: servidor web (http.py) e linha de comando (cli.py)
