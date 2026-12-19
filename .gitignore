@@ -1,0 +1,7 @@
+config/*
+!config/.gitkeep
+saida/*
+!saida/.gitkeep
+.env
+*.tmp
+__pycache__/

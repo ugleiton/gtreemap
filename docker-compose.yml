@@ -1,0 +1,17 @@
+services:
+  gtreemap:
+    build: .
+    container_name: gtreemap
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TZ: ${TZ:-America/Sao_Paulo}
+    volumes:
+      - ./config:/config/rclone   # login (rclone.conf), criado pela interface
+      - ./saida:/data             # relatórios HTML e listagens JSON
+    ports:
+      # Só o seu computador acessa (127.0.0.1).
+      - "127.0.0.1:8080:8080"     # interface web
+      - "127.0.0.1:53682:53683"   # retorno do login do Google
+    restart: unless-stopped

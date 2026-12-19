@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gtreemap</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f3eeea);--mute:light-dark(#666,#a99f98);--line:light-dark(#e6e2de,#2c2420);--acc:light-dark(#ff4a1c,#ff6a40);--card:light-dark(#f7f5f3,#1b1411);--ok:light-dark(#137a55,#3ccf92);--bad:light-dark(#b3261e,#ff8a80)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Segoe UI",sans-serif}
+main{max-width:860px;margin:0 auto;padding:28px 16px 48px}
+h1{font:800 clamp(28px,4vw,40px)/1.05 system-ui,"Segoe UI",sans-serif;margin:0;letter-spacing:-.01em}
+.sub{color:var(--mute);margin:6px 0 24px}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px;margin-bottom:16px}
+h2{font-size:17px;margin:0 0 10px}
+p{margin:0 0 10px}
+a{color:var(--acc)}
+button{font:inherit;font-weight:600;min-height:40px;padding:0 16px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+button:disabled{opacity:.5;cursor:default}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+label{display:block;font-size:13px;font-weight:600;margin:10px 0 4px}
+input{font:inherit;width:100%;min-height:38px;padding:0 10px;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+details{margin-top:10px}
+summary{cursor:pointer;font-weight:600}
+ol{padding-left:20px;margin:8px 0}
+li{margin:3px 0}
+code{font:13px ui-monospace,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:4px;padding:0 4px}
+pre{font:12px/1.45 ui-monospace,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:10px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
+.muted{color:var(--mute)}
+.ok{color:var(--ok);font-weight:600}
+.bad{color:var(--bad)}
+.remote{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)}
+.remote:first-of-type{border-top:0}
+.rep{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-top:1px solid var(--line)}
+.rep:first-child{border-top:0}
+.bar{height:6px;background:var(--line);border-radius:3px;margin-top:4px;width:220px;max-width:100%}
+.bar i{display:block;height:100%;background:var(--acc);border-radius:3px}
+</style>
+</head>
+<body>
+<main>
+  <h1>gtreemap</h1>
+  <p class="sub">Veja o que ocupa espaço no seu Google Drive, num treemap. Só os metadados são lidos (nome, pasta, tamanho e data); nenhum arquivo é baixado.</p>
+
+  <section id="account"><h2>1. Conta Google</h2><div id="acc" class="muted">Carregando…</div></section>
+  <section id="scanbox"><h2>2. Escaneamento</h2><div id="scan" class="muted">Conecte uma conta para escanear.</div></section>
+  <section><h2>3. Relatórios</h2><div id="reports" class="muted">Nenhum relatório ainda.</div></section>
+</main>
+
+<template id="connect-tpl">
+  <p>Conecte sua conta Google pelo navegador. O acesso pedido é <b>somente leitura</b> e o login fica salvo só no seu computador, em <code>config/rclone.conf</code>.</p>
+  <div id="client-form">
+    <details id="client-det">
+      <summary>Usar meu próprio Client ID do Google (recomendado)</summary>
+      <p class="muted" style="margin-top:8px">O client compartilhado do rclone está sendo desativado pelo Google e pode falhar ou ficar lento. Com um client seu, o escaneamento também fica mais rápido.</p>
+      <ol>
+        <li>No <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a>, crie um projeto (grátis).</li>
+        <li>Ative a <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">Google Drive API</a>.</li>
+        <li>Em <a href="https://console.cloud.google.com/auth/branding" target="_blank" rel="noopener">Google Auth Platform</a>, configure a tela de consentimento (tipo <b>Externo</b>) e, em <b>Público-alvo</b>, adicione seu e-mail como usuário de teste.</li>
+        <li>Em <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener">Clientes</a>, crie um cliente do tipo <b>App para computador</b> (Desktop app) e copie o ID e a chave secreta.</li>
+      </ol>
+      <label for="cid">Client ID</label>
+      <input id="cid" autocomplete="off" spellcheck="false" placeholder="123456789-abc.apps.googleusercontent.com">
+      <label for="csec">Client secret</label>
+      <input id="csec" type="password" autocomplete="off" spellcheck="false" placeholder="GOCSPX-…">
+    </details>
+  </div>
+  <div class="btns"><button class="pri" id="connect">Conectar conta Google</button></div>
+</template>
+
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=b=>{if(!b)return '0 B';const u=['B','KB','MB','GB','TB'];const i=Math.min(4,Math.floor(Math.log(b)/Math.log(1024)));return (b/1024**i).toFixed(i?1:0).replace('.',',')+' '+u[i]};
+let S=null,timer=null,connectShown=false;
+
+async function api(path,body){
+  const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||('erro '+r.status));
+  return j;
+}
+
+function renderAccount(){
+  const el=$('acc'),a=S.auth,drives=S.remotes;
+  if(a.status==='waiting'||a.status==='starting'){
+    connectShown=false;
+    el.innerHTML=`<p>Abrimos a página do Google numa nova aba. Escolha a conta, autorize o acesso e volte aqui: esta página atualiza sozinha.</p>
+      ${a.url?`<p class="muted">A aba não abriu? <a href="${esc(a.url)}" target="_blank" rel="noopener">Clique aqui para entrar com o Google</a>.</p>`:''}
+      <p class="muted">Se o Google avisar que o app não foi verificado, clique em <b>Avançado</b> e continue: o app é o seu próprio client (ou o do rclone).</p>
+      <div class="btns"><button id="cancel">Cancelar</button></div>`;
+    $('cancel').onclick=()=>api('/api/cancel').then(refresh);
+    return;
+  }
+  if(drives.length){
+    connectShown=false;
+    el.innerHTML=drives.map(r=>{
+      const i=r.info||{},email=i.Email||i.email||i.EmailAddress||'',ab=i.about||{};
+      const quota=ab.total?`<div class="muted">${fmt(ab.used)} usados de ${fmt(ab.total)}</div><div class="bar"><i style="width:${Math.min(100,ab.used/ab.total*100).toFixed(1)}%"></i></div>`:(ab.used?`<div class="muted">${fmt(ab.used)} usados</div>`:'');
+      return `<div class="remote"><div><span class="ok">● Conectado</span> <b>${esc(email||r.name)}</b> <span class="muted">(${esc(r.name)} · ${esc(r.type)})</span>${quota}</div>
+        <div class="btns" style="margin:0"><button data-dis="${esc(r.name)}">Desconectar</button></div></div>`;
+    }).join('')+(a.status==='error'?`<p class="bad">${esc(a.error)}</p>`:'');
+    for(const b of el.querySelectorAll('[data-dis]'))b.onclick=()=>{
+      if(confirm('Remover o login de '+b.dataset.dis+' deste computador? Os relatórios já gerados continuam salvos.'))api('/api/disconnect',{remote:b.dataset.dis}).then(refresh).catch(e=>alert(e.message));
+    };
+    return;
+  }
+  if(connectShown){ // não redesenha o formulário enquanto a pessoa digita
+    const e=$('acc-err');if(e)e.textContent=a.status==='error'?a.error:'';return;
+  }
+  connectShown=true;
+  el.innerHTML='';el.appendChild($('connect-tpl').content.cloneNode(true));
+  const err=document.createElement('p');err.id='acc-err';err.className='bad';err.style.whiteSpace='pre-wrap';err.textContent=a.status==='error'?a.error:'';el.appendChild(err);
+  if(S.env_client){$('client-form').innerHTML='<p class="muted">Usando o Client ID definido em <code>GOOGLE_CLIENT_ID</code>.</p>'}
+  $('connect').onclick=connect;
+}
+
+async function connect(){
+  const cid=($('cid')||{}).value?.trim()||'',sec=($('csec')||{}).value?.trim()||'';
+  if(cid&&!sec){$('acc-err').textContent='Informe também o client secret.';return}
+  const w=window.open('about:blank','_blank'); // abre já no clique, para o navegador não bloquear
+  $('connect').disabled=true;$('acc-err').textContent='';
+  try{
+    const a=await api('/api/connect',{client_id:cid,client_secret:sec});
+    if(a.url&&w)w.location=a.url;else if(w)w.close();
+    if(a.status==='error')throw new Error(a.error);
+  }catch(e){if(w)w.close();connectShown=false;S.auth={status:'error',error:e.message};renderAccount()}
+  refresh();
+}
+
+function renderScan(){
+  const el=$('scan'),sc=S.scan;
+  if(!S.remotes.length){el.innerHTML='<span class="muted">Conecte uma conta para escanear.</span>';return}
+  const pre=$('log'),atBottom=!pre||pre.scrollTop+pre.clientHeight>=pre.scrollHeight-8;
+  const btns=S.remotes.map(r=>`<button class="pri" data-scan="${esc(r.name)}" ${sc.running?'disabled':''}>Escanear ${esc(r.name)}</button>`).join('');
+  let msg='<p class="muted">Lista todo o Drive. Drives com centenas de milhares de arquivos podem levar de minutos a horas; deixe esta janela aberta ou volte depois.</p>';
+  if(sc.running)msg=`<p><b>Escaneando ${esc(sc.remote)}…</b> <span class="muted">Pode fechar o navegador: o escaneamento continua.</span></p>`;
+  else if(sc.error)msg=`<p class="bad">O escaneamento de ${esc(sc.remote)} falhou: ${esc(sc.error)}</p>`;
+  else if(sc.finished)msg=`<p class="ok">Escaneamento de ${esc(sc.remote)} concluído em ${esc(sc.finished)}. Abra o relatório abaixo.</p>`;
+  el.innerHTML=msg+`<div class="btns">${btns}</div>`+(S.log.length?`<pre id="log">${esc(S.log.join('\n'))}</pre>`:'');
+  for(const b of el.querySelectorAll('[data-scan]'))b.onclick=()=>api('/api/scan',{remote:b.dataset.scan}).then(refresh).catch(e=>alert(e.message));
+  const np=$('log');if(np&&atBottom)np.scrollTop=np.scrollHeight;
+}
+
+function renderReports(){
+  const el=$('reports');
+  if(!S.reports.length){el.innerHTML='<span class="muted">Nenhum relatório ainda.</span>';return}
+  el.innerHTML=S.reports.map(r=>`<div class="rep"><a href="/r/${encodeURIComponent(r.file)}" target="_blank" rel="noopener"><b>${esc(r.file)}</b></a><span class="muted">${esc(r.mtime)} · ${fmt(r.size)}</span></div>`).join('')
+    +'<p class="muted" style="margin-top:10px">Os arquivos também ficam na pasta <code>saida/</code> e abrem em qualquer navegador, mesmo sem internet.</p>';
+}
+
+async function refresh(){
+  clearTimeout(timer);
+  try{
+    S=await (await fetch('/api/status')).json();
+    renderAccount();renderScan();renderReports();
+  }catch(e){$('acc').innerHTML='<span class="bad">Sem conexão com o gtreemap. Ele ainda está rodando?</span>'}
+  const busy=S&&(S.scan.running||S.auth.status==='waiting'||S.auth.status==='starting');
+  timer=setTimeout(refresh,busy?2000:10000);
+}
+refresh();
+</script>
+</body>
+</html>

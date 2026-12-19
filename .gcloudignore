@@ -1,0 +1,4 @@
+config/
+saida/
+.git
+.env

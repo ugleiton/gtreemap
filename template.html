@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Treemap de ocupação</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#120d0b);--ink:light-dark(#111,#f3eeea);--mute:light-dark(#666,#a99f98);--line:light-dark(#e6e2de,#2c2420);--acc:light-dark(#ff4a1c,#ff6a40);--card:light-dark(#f7f5f3,#1b1411)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,"Segoe UI",sans-serif;overflow-x:clip}
+h1{font:800 clamp(26px,4vw,40px)/1.05 system-ui,"Segoe UI",sans-serif;margin:0;letter-spacing:-.01em}
+button{font:inherit;min-height:38px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+header{max-width:1400px;margin:0 auto;padding:20px 16px 8px;display:flex;flex-wrap:wrap;gap:12px 24px;align-items:end;justify-content:space-between}
+#sum{color:var(--mute);margin-top:4px}#sum b{color:var(--ink);font-size:20px}
+main{max-width:1400px;margin:0 auto;padding:8px 16px 32px;display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:16px}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr)}}
+#crumbs{display:flex;flex-wrap:wrap;gap:4px;align-items:center;margin-bottom:8px;font-weight:600}
+#crumbs a{color:var(--acc);cursor:pointer}#crumbs span{color:var(--mute)}
+#wrap{position:relative;height:min(74vh,800px);min-height:360px;background:var(--card);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+#cv{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
+#tip{position:fixed;pointer-events:none;background:#111;color:#fff;padding:8px 10px;border-radius:6px;font-size:13px;max-width:380px;display:none;z-index:9}
+#tip b{display:block;word-break:break-all}
+#hint{color:var(--mute);font-size:13px;margin-top:6px}
+aside section{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px;margin-bottom:12px}
+aside h2{font-size:15px;margin:0 0 8px}
+.row{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line);cursor:pointer;font-size:14px}
+.row:last-child{border:0}.row .n{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row .s{color:var(--mute);font-variant-numeric:tabular-nums}
+.sw{width:12px;height:12px;border-radius:3px}
+.pb{grid-column:2/4;height:4px;background:var(--line);border-radius:2px;margin-top:-2px}.pb i{display:block;height:100%;background:var(--acc);border-radius:2px}
+#sel{font-size:14px}#sel .p{word-break:break-all;font-weight:600}#sel a{color:var(--acc)}
+</style>
+</head>
+<body>
+<header>
+  <div><h1 id="ttl">Treemap</h1><div id="sum"></div></div>
+  <button id="up" disabled>↑ Pasta acima</button>
+</header>
+<main>
+  <div>
+    <div id="crumbs"></div>
+    <div id="wrap"><canvas id="cv"></canvas></div>
+    <div id="hint">Passe o mouse para ver o arquivo. Clique para selecionar. Dois cliques entram na pasta.</div>
+  </div>
+  <aside>
+    <section id="selbox" hidden><h2>Selecionado</h2><div id="sel"></div></section>
+    <section><h2>Maiores itens nesta pasta</h2><div id="kids"></div></section>
+    <section><h2>Tipos de arquivo</h2><div id="exts"></div></section>
+  </aside>
+</main>
+<div id="tip"></div>
+<script id="data" type="application/json">/*__DATA__*/null</script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=b=>{if(!b)return '0 B';const u=['B','KB','MB','GB','TB'];const i=Math.min(4,Math.floor(Math.log(b)/Math.log(1024)));return (b/1024**i).toFixed(i?1:0).replace('.',',')+' '+u[i]};
+const PAL=['#ff4a1c','#2f6fde','#1fa37a','#e8b10c','#9b4dd6','#e0457b','#16a3c4','#8a6a3d','#5c7f1e','#d9772b','#4b5bbf','#b53a2e'];
+const OTHER='#9a948f',FOLDERC='#7d7671';
+
+const D=JSON.parse($('data').textContent);
+const KIND=D.kind||'';
+const all=D.nodes.map(a=>({n:a[0],pi:a[1],s:a[2],f:!!a[3],t:a[4],id:a[5],g:!!a[6],k:[],par:null,
+  e:a[3]?'':((/\.([a-z0-9]{1,8})$/i.exec(a[0])||[])[1]||'').toLowerCase()}));
+for(let i=1;i<all.length;i++){const n=all[i];n.par=all[n.pi]||all[0];n.par.k.push(n)}
+const root=all[0];
+for(let i=all.length-1;i>=0;i--){const n=all[i];if(n.f){let s=0;for(const c of n.k)s+=c.s;n.s=s}}
+for(const n of all)if(n.f)n.k.sort((a,b)=>b.s-a.s);
+
+const ext={};let nf=0;
+for(const n of all)if(!n.f){nf++;const k=n.g?'google':(n.e||'(sem ext.)');(ext[k]=ext[k]||{s:0,c:0});ext[k].s+=n.s;ext[k].c++}
+const top=Object.entries(ext).sort((a,b)=>b[1].s-a[1].s);
+const extColor={};top.slice(0,PAL.length).forEach(([k],i)=>extColor[k]=PAL[i]);
+$('exts').innerHTML=top.slice(0,16).map(([k,v])=>`<div class="row" style="cursor:default"><i class="sw" style="background:${extColor[k]||OTHER}"></i><span class="n">${esc(k==='google'?'Docs/Planilhas Google':k)} <span class="s">· ${v.c.toLocaleString('pt-BR')}</span></span><span class="s">${fmt(v.s)}</span></div>`).join('');
+document.title='Treemap: '+D.title;
+$('ttl').textContent='Treemap: '+D.title;
+$('sum').innerHTML=`<b>${fmt(root.s)}</b> em ${nf.toLocaleString('pt-BR')} arquivos${D.scanned?' · escaneado em '+esc(D.scanned):''}`;
+
+let cur=root,rects=[],selected=null;
+const colorOf=n=>n.f?FOLDERC:(extColor[n.g?'google':(n.e||'(sem ext.)')]||OTHER);
+function shade(hex,amt){const v=parseInt(hex.slice(1),16);const c=x=>Math.max(0,Math.min(255,x+amt));return `rgb(${c(v>>16)},${c(v>>8&255)},${c(v&255)})`}
+
+function squarify(kids,x,y,w,h,total,cb){
+  let i=0;
+  while(i<kids.length&&w>0.5&&h>0.5&&total>0){
+    const short=Math.min(w,h),scale=w*h/total;
+    let j=i,rs=0,mn=Infinity,mx=0,best=Infinity;
+    while(j<kids.length){
+      const a=kids[j].s*scale;if(a<=0){j++;continue}
+      const nrs=rs+a,nmn=Math.min(mn,a),nmx=Math.max(mx,a);
+      const wr=Math.max(short*short*nmx/(nrs*nrs),nrs*nrs/(short*short*nmn));
+      if(wr>best)break;
+      best=wr;rs=nrs;mn=nmn;mx=nmx;j++;
+    }
+    if(rs<=0)break;
+    const th=rs/short;let off=0,vs=0;
+    for(let k=i;k<j;k++){
+      const a=kids[k].s*scale;if(a<=0)continue;const len=a/th;
+      if(w>=h)cb(kids[k],x,y+off,th,len);else cb(kids[k],x+off,y,len,th);
+      off+=len;vs+=kids[k].s;
+    }
+    if(w>=h){x+=th;w-=th}else{y+=th;h-=th}
+    total-=vs;i=j;
+  }
+}
+function lay(n,x,y,w,h,ctx,depth){
+  if(w<1||h<1)return;
+  if(!n.f||!n.k.length||w*h<36){
+    rects.push({x,y,w,h,n});
+    const c=colorOf(n),g=ctx.createLinearGradient(x,y,x+w,y+h);
+    g.addColorStop(0,shade(c,40));g.addColorStop(.55,c);g.addColorStop(1,shade(c,-55));
+    ctx.fillStyle=g;ctx.fillRect(x,y,w,h);
+    if(w>3&&h>3){ctx.strokeStyle='rgba(0,0,0,.35)';ctx.lineWidth=.6;ctx.strokeRect(x+.3,y+.3,w-.6,h-.6)}
+    return;
+  }
+  const pad=depth>0&&w>14&&h>14?1.5:0;
+  squarify(n.k,x+pad,y+pad,w-2*pad,h-2*pad,n.s,(c,a,b,cw,ch)=>lay(c,a,b,cw,ch,ctx,depth+1));
+}
+const isAnc=(a,b)=>{if(!a.f)return false;for(let p=b.par;p;p=p.par)if(p===a)return true;return false};
+function draw(){
+  const cv=$('cv'),dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;
+  cv.width=W*dpr;cv.height=H*dpr;const ctx=cv.getContext('2d');ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.clearRect(0,0,W,H);rects=[];
+  if(cur.s>0)lay(cur,0,0,W,H,ctx,0);
+  if(selected){const r=rects.find(r=>r.n===selected||isAnc(r.n,selected));if(r){ctx.strokeStyle='#fff';ctx.lineWidth=3;ctx.strokeRect(r.x+1.5,r.y+1.5,r.w-3,r.h-3);ctx.strokeStyle='#000';ctx.lineWidth=1;ctx.strokeRect(r.x+1.5,r.y+1.5,r.w-3,r.h-3)}}
+  crumbs();kidsList();$('up').disabled=cur===root;
+}
+function pathOf(n){const a=[];for(let p=n;p;p=p.par)a.unshift(p);return a}
+function crumbs(){
+  const a=pathOf(cur),el=$('crumbs');el.innerHTML='';
+  a.forEach((n,i)=>{
+    if(i){const s=document.createElement('span');s.textContent='›';el.appendChild(s)}
+    const l=document.createElement(i===a.length-1?'b':'a');l.textContent=n.n;
+    if(i<a.length-1)l.onclick=()=>{cur=n;draw()};
+    el.appendChild(l);
+  });
+  const sz=document.createElement('span');sz.textContent=' · '+fmt(cur.s);el.appendChild(sz);
+}
+function kidsList(){
+  const list=cur.k.slice(0,25);
+  $('kids').innerHTML=list.map((n,i)=>`<div class="row" data-i="${i}"><i class="sw" style="background:${colorOf(n)}"></i><span class="n">${n.f?'<b>':''}${esc(n.n)}${n.f?'/</b>':''}</span><span class="s">${fmt(n.s)}</span><div class="pb"><i style="width:${cur.s?(n.s/cur.s*100).toFixed(1):0}%"></i></div></div>`).join('')||'<span style="color:var(--mute)">Pasta vazia</span>';
+  for(const r of $('kids').querySelectorAll('.row'))r.onclick=()=>{const n=list[+r.dataset.i];if(n.f){cur=n;selected=null;draw()}else select(n)};
+}
+function linkOf(n){
+  if(KIND==='drive'&&n.id&&/^[\w-]+$/.test(n.id))return n.f?`https://drive.google.com/drive/folders/${n.id}`:`https://drive.google.com/file/d/${n.id}/view`;
+  return '';
+}
+function select(n){
+  selected=n;$('selbox').hidden=false;
+  const url=linkOf(n);
+  $('sel').innerHTML=`<div class="p">${esc(pathOf(n).slice(1).map(p=>p.n).join(' / '))}</div><div>${fmt(n.s)}${n.t?' · modificado em '+esc(n.t.split('-').reverse().join('/')):''}${n.g?' · arquivo Google (sem tamanho na API)':''}</div>${url?`<div style="margin-top:6px"><a href="${url}" target="_blank" rel="noopener">Abrir no Google Drive</a></div>`:''}`;
+  draw();
+}
+function hit(ev){const b=$('cv').getBoundingClientRect(),x=ev.clientX-b.left,y=ev.clientY-b.top;for(let i=rects.length-1;i>=0;i--){const r=rects[i];if(x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h)return r.n}return null}
+$('cv').addEventListener('mousemove',ev=>{
+  const n=hit(ev),t=$('tip');
+  if(!n){t.style.display='none';return}
+  const p=pathOf(n),i=p.indexOf(cur);
+  t.innerHTML=`<b>${esc(p.slice(i+1).map(q=>q.n).join(' / ')||n.n)}</b>${fmt(n.s)}${n.f?' (pasta pequena demais para detalhar)':''}`;
+  t.style.display='block';
+  t.style.left=Math.min(ev.clientX+14,innerWidth-t.offsetWidth-8)+'px';
+  t.style.top=Math.min(ev.clientY+14,innerHeight-t.offsetHeight-8)+'px';
+});
+$('cv').addEventListener('mouseleave',()=>$('tip').style.display='none');
+$('cv').addEventListener('click',ev=>{const n=hit(ev);if(n)select(n)});
+$('cv').addEventListener('dblclick',ev=>{const n=hit(ev);if(!n)return;const p=pathOf(n),c=p[p.indexOf(cur)+1];if(c&&c.f){cur=c;draw()}});
+$('up').onclick=()=>{if(cur.par){cur=cur.par;draw()}};
+const ro=new ResizeObserver(()=>draw());ro.observe($('wrap'));
+}
+</script>
+</body>
+</html>

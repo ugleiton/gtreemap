@@ -1,0 +1,5 @@
+config/
+saida/
+.git
+.env
+*.md
