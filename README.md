@@ -13,7 +13,7 @@ Você conecta a conta pelo navegador e clica em escanear. O gtreemap lê **apena
 Pré-requisito: [Docker](https://docs.docker.com/get-docker/) (no Windows e no Mac, o Docker Desktop).
 
 ```bash
-git clone https://github.com/<seu-usuario>/gtreemap.git
+git clone https://github.com/ugleiton/gtreemap.git
 cd gtreemap
 docker compose up -d --build
 ```
@@ -135,3 +135,7 @@ O `--memory 2Gi` dá folga para drives com centenas de milhares de arquivos, por
 ## Privacidade
 
 O gtreemap não envia nada para terceiros. Ele conversa só com a API do Google Drive, a partir do seu computador ou servidor. O relatório contém os nomes e o tamanho dos seus arquivos: compartilhe-o com cuidado.
+
+## Licença
+
+[MIT](LICENSE).
