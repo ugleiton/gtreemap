@@ -51,9 +51,7 @@ pre{font:12px/1.45 ui-monospace,Consolas,monospace;background:var(--bg);border:1
 <template id="connect-tpl">
   <p>Conecte sua conta Google pelo navegador. O acesso pedido é <b>somente leitura</b> e o login fica salvo só no seu computador, em <code>config/rclone.conf</code>.</p>
   <div id="client-form">
-    <details id="client-det">
-      <summary>Usar meu próprio Client ID do Google (recomendado)</summary>
-      <p class="muted" style="margin-top:8px">O client compartilhado do rclone está sendo desativado pelo Google e pode falhar ou ficar lento. Com um client seu, o escaneamento também fica mais rápido.</p>
+    <p>Para conectar, você precisa de um Client ID do Google. É grátis e leva uns 5 minutos:</p>
       <ol>
         <li>No <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a>, crie um projeto (grátis).</li>
         <li>Ative a <a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">Google Drive API</a>.</li>
@@ -64,7 +62,6 @@ pre{font:12px/1.45 ui-monospace,Consolas,monospace;background:var(--bg);border:1
       <input id="cid" autocomplete="off" spellcheck="false" placeholder="123456789-abc.apps.googleusercontent.com">
       <label for="csec">Client secret</label>
       <input id="csec" type="password" autocomplete="off" spellcheck="false" placeholder="GOCSPX-…">
-    </details>
   </div>
   <div class="btns"><button class="pri" id="connect">Conectar conta Google</button></div>
 </template>
@@ -88,7 +85,7 @@ function renderAccount(){
     connectShown=false;
     el.innerHTML=`<p>Abrimos a página do Google numa nova aba. Escolha a conta, autorize o acesso e volte aqui: esta página atualiza sozinha.</p>
       ${a.url?`<p class="muted">A aba não abriu? <a href="${esc(a.url)}" target="_blank" rel="noopener">Clique aqui para entrar com o Google</a>.</p>`:''}
-      <p class="muted">Se o Google avisar que o app não foi verificado, clique em <b>Avançado</b> e continue: o app é o seu próprio client (ou o do rclone).</p>
+      <p class="muted">Se o Google avisar que o app não foi verificado, clique em <b>Avançado</b> e continue: o app é o seu próprio client.</p>
       <div class="btns"><button id="cancel">Cancelar</button></div>`;
     $('cancel').onclick=()=>api('/api/cancel').then(refresh);
     return;
@@ -118,7 +115,7 @@ function renderAccount(){
 
 async function connect(){
   const cid=($('cid')||{}).value?.trim()||'',sec=($('csec')||{}).value?.trim()||'';
-  if(cid&&!sec){$('acc-err').textContent='Informe também o client secret.';return}
+  if(!S.env_client&&(!cid||!sec)){$('acc-err').textContent='Informe o Client ID e o client secret.';return}
   const w=window.open('about:blank','_blank'); // abre já no clique, para o navegador não bloquear
   $('connect').disabled=true;$('acc-err').textContent='';
   try{

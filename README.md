@@ -8,6 +8,10 @@ Você conecta a conta pelo navegador e clica em escanear. O gtreemap lê **apena
 - O login fica salvo só no seu computador, em `config/rclone.conf`.
 - A listagem usa o [rclone](https://rclone.org), que cuida da paginação, dos limites de requisição, das novas tentativas e da renovação do token.
 
+![Exemplo de relatório do gtreemap com um Drive fictício](docs/treemap-exemplo.png)
+
+*Exemplo com dados fictícios. Passe o mouse para ver o arquivo; dois cliques entram na pasta.*
+
 ## Início rápido (Docker)
 
 Pré-requisito: [Docker](https://docs.docker.com/get-docker/) (no Windows e no Mac, o Docker Desktop).
@@ -20,23 +24,27 @@ docker compose up -d --build
 
 Abra **http://localhost:8080** e siga os passos da página:
 
-1. **Conectar conta Google:** uma aba do Google abre. Escolha a conta e autorize o acesso. A página do gtreemap atualiza sozinha.
+1. **Conectar conta Google:** cole o seu Client ID e o client secret (veja abaixo como criar) e clique em conectar. Uma aba do Google abre. Escolha a conta e autorize o acesso. A página do gtreemap atualiza sozinha.
 2. **Escanear:** acompanhe o progresso na página. O escaneamento roda no contêiner, então você pode fechar o navegador.
 3. **Abrir o relatório:** o treemap também fica salvo em `saida/treemap-gdrive.html`.
+
+| Conta conectada | Escaneando |
+|---|---|
+| ![Interface com a conta conectada](docs/interface.png) | ![Interface durante o escaneamento](docs/escaneamento.png) |
 
 Para parar: `docker compose down`. O login e os relatórios continuam nas pastas `config/` e `saida/`.
 
 > O Docker publica as portas só em `127.0.0.1`, ou seja, só o seu computador acessa a interface.
 
-## Client ID próprio (recomendado)
+## Client ID do Google (obrigatório)
 
-Sem configuração, o gtreemap usa o client OAuth compartilhado do rclone. O Google está desativando esse client e ele sofre limitação por ser usado por muita gente. Por isso, o melhor é criar um client seu. É grátis e leva uns 5 minutos:
+Para conectar, o gtreemap precisa de um client OAuth seu (o client compartilhado do rclone é limitado pelo Google e não funciona). É grátis e leva uns 5 minutos:
 
 1. No [Google Cloud Console](https://console.cloud.google.com/projectcreate), crie um projeto.
 2. Ative a [Google Drive API](https://console.cloud.google.com/apis/library/drive.googleapis.com).
 3. Em [Google Auth Platform](https://console.cloud.google.com/auth/branding), configure a tela de consentimento com o tipo **Externo**. Em **Público-alvo**, adicione o seu e-mail como usuário de teste.
 4. Em [Clientes](https://console.cloud.google.com/auth/clients), crie um cliente do tipo **App para computador** (Desktop app) e copie o ID e a chave secreta.
-5. Cole os dois na interface, em "Usar meu próprio Client ID", ou coloque-os no arquivo `.env` (copie de `.env.example`) e reinicie com `docker compose up -d`.
+5. Cole os dois na interface, na tela de conexão, ou coloque-os no arquivo `.env` (copie de `.env.example`) e reinicie com `docker compose up -d`.
 
 Observações:
 

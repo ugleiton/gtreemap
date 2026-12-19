@@ -12,7 +12,7 @@ Variáveis de ambiente (todas opcionais):
   OUT_DIR               pasta dos relatórios (padrão ./saida)
   REMOTES               remotos do modo scan, separados por espaço
   TPS                   limite de requisições por segundo à API (padrão 8)
-  GOOGLE_CLIENT_ID      client OAuth próprio (recomendado)
+  GOOGLE_CLIENT_ID      client OAuth do Google (obrigatório, aqui ou na interface)
   GOOGLE_CLIENT_SECRET
   AUTH_PROXY_PORT       repassa esta porta para 127.0.0.1:53682 (usado no Docker)
 """
@@ -181,16 +181,35 @@ def remote_info(remote):
     return info
 
 
+def parse_authorize_token(text):
+    """Extrai o token da saída do `rclone authorize`.
+
+    Versões antigas imprimem o token em JSON entre `--->` e `<---`. Quando o
+    authorize recebe a configuração em base64 (como aqui), as versões novas
+    devolvem um base64 de {"token": "<token em JSON>"}.
+    """
+    m = re.search(r"--->\s*(\S.*?)\s*<---", text, re.S)
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    if raw.startswith("{"):
+        return raw
+    try:
+        data = json.loads(base64.urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+    except ValueError:
+        return ""
+    token = data.get("token") if isinstance(data, dict) else None
+    return token if isinstance(token, str) else ""
+
+
 def start_auth(client_id, client_secret):
     with STATE.lock:
         if STATE.auth_proc and STATE.auth_proc.poll() is None:
             return STATE.auth
         STATE.auth = {"status": "starting", "url": "", "error": ""}
 
-    blob = {"scope": "drive.readonly"}
-    if client_id:
-        blob["client_id"] = client_id
-        blob["client_secret"] = client_secret
+    blob = {"scope": "drive.readonly", "client_id": client_id,
+            "client_secret": client_secret}
     enc = base64.urlsafe_b64encode(json.dumps(blob).encode()).decode().rstrip("=")
     proc = subprocess.Popen(
         [RCLONE, "authorize", "drive", enc, "--auth-no-open-browser",
@@ -212,12 +231,11 @@ def start_auth(client_id, client_secret):
                 found.set()
         rc = proc.wait()
         text = "".join(output)
-        m = re.search(r"--->\s*(\{.*?\})\s*<---", text, re.S)
-        if rc == 0 and m:
+        token = parse_authorize_token(text)
+        if rc == 0 and token:
             args = ["config", "create", REMOTE_NAME, "drive",
-                    "scope=drive.readonly", "token=" + m.group(1)]
-            if client_id:
-                args += ["client_id=" + client_id, "client_secret=" + client_secret]
+                    "scope=drive.readonly", "token=" + token,
+                    "client_id=" + client_id, "client_secret=" + client_secret]
             r = rclone(*args, "--non-interactive")
             ok = REMOTE_NAME + ":" in dict(list_remotes())
             with STATE.lock:
@@ -365,8 +383,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/connect":
             cid = (body.get("client_id") or os.environ.get("GOOGLE_CLIENT_ID") or "").strip()
             sec = (body.get("client_secret") or os.environ.get("GOOGLE_CLIENT_SECRET") or "").strip()
-            if cid and not sec:
-                return self.send(400, json.dumps({"error": "Informe também o client secret."}))
+            if not cid or not sec:
+                return self.send(400, json.dumps({"error": "Informe o Client ID e o client secret."}))
             return self.send(200, json.dumps(start_auth(cid, sec)))
         if path == "/api/cancel":
             cancel_auth()
