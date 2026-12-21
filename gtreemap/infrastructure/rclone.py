@@ -47,6 +47,28 @@ def error_lines(text: str) -> str:
                      if any(m in l for m in ERROR_MARKERS))
 
 
+def split_parent(remote_path: str) -> tuple:
+    """`gdrive:a/b/c` -> (`gdrive:a/b`, `c`); `gdrive:a` -> (`gdrive:`, `a`); a raiz não tem nome."""
+    base, rest = remote_path.split(":", 1) if ":" in remote_path else ("", remote_path)
+    rest = rest.strip("/")
+    if not rest:
+        return remote_path, ""
+    parent, _, name = rest.rpartition("/")
+    return f"{base}:{parent}", name
+
+
+def pick_entry(entries: list, name: str) -> Optional[dict]:
+    """O item com esse nome na listagem da pasta, ou None.
+
+    No Drive, uma pasta pode ter dois itens com o mesmo nome. Como a lixeira
+    é chamada pelo caminho, não há como garantir qual dos dois iria: recusa.
+    """
+    found = [e for e in entries if isinstance(e, dict) and e.get("Name") == name]
+    if len(found) > 1:
+        raise TrashFailed(f"há {len(found)} itens com esse nome na mesma pasta; apague pelo próprio Drive")
+    return found[0] if found else None
+
+
 class RcloneAuthorization:
     """Processo `rclone authorize` em andamento."""
 
@@ -139,16 +161,21 @@ class RcloneGateway:
         return {k: section.get(k, "") for k in REMOTE_SETTINGS}  # o token fica de fora
 
     def stat(self, remote_path: str) -> Optional[dict]:
-        r = self._run("lsjson", "--stat", "--no-mimetype", remote_path, timeout=120)
+        # `lsjson --stat` numa pasta devolve a própria pasta como raiz, sem `ID`.
+        # Por isso a consulta lista a pasta-pai e procura o item pelo nome.
+        parent, name = split_parent(remote_path)
+        if not name:
+            return None
+        r = self._run("lsjson", "--no-mimetype", parent, timeout=120)
         if r.returncode in NOT_FOUND_CODES:
             return None
         if r.returncode != 0:
             raise TrashFailed(error_lines(r.stderr)[-500:] or f"rclone terminou com erro ({r.returncode})")
         try:
-            data = json.loads(r.stdout or "null")
+            entries = json.loads(r.stdout or "[]")
         except ValueError:
             return None
-        return data if isinstance(data, dict) else None
+        return pick_entry(entries if isinstance(entries, list) else [], name)
 
     def trash(self, remote_path: str, is_dir: bool) -> None:
         # No Drive, "purge" de uma pasta com a lixeira ligada é uma única chamada à API,
